@@ -4,6 +4,12 @@ pub class Ini {
     Ok: bool;
     Error: string;
     Sections: Map<string, Map<string, string>>;
+
+    fn SetValue(section: string, key: string, value: string) {
+        if (!self.Sections.Has(section)) { self.Sections.Set(section, NewSection()); }
+        const sec = self.Sections.Get(section);
+        sec.Set(key, value);
+    }
 }
 
 fn NewSection() -> Map<string, string> {
@@ -68,9 +74,7 @@ pub fn GetBool(ini: Ini, section: string, key: string, fallback: bool) -> bool {
 }
 
 pub fn Set(ini: Ini, section: string, key: string, value: string) -> void {
-    if (!ini.Sections.Has(section)) { ini.Sections.Set(section, NewSection()); }
-    const sec: Map<string, string> = ini.Sections.Get(section);
-    sec.Set(key, value);
+    ini.SetValue(section, key, value);
 }
 
 pub fn Sections(ini: Ini) -> [string] { return ini.Sections.Keys(); }
