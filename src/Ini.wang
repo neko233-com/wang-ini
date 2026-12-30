@@ -1,0 +1,180 @@
+// Explicit bounded INI dialect: sections/key=value, case-sensitive keys,
+// full-line comments and optional literal outer quotes. No escape expansion.
+
+pub class Ini {
+    Ok: bool;
+    Error: string;
+    Sections: Map<string, Map<string, string>>;
+
+    pub fn Set(section: string, key: string, value: string) -> bool {
+        if (!self.Ok || !ValidSection(section) || !ValidKey(key) || !ValidValue(value) || key.Len()+1+QuoteValue(value).Len()>8192) { return false; }
+        const exists = self.Sections.Has(section);
+        if (!exists && self.Sections.Len()>=256) { return false; }
+        var fresh = true;
+        if (exists) { fresh = !self.Sections.Get(section).Has(key); }
+        if (fresh) {
+            var total:int64 = 0;
+            const names = self.Sections.Keys();
+            for i in 0..names.Len() {
+                total += self.Sections.Get(names[i]).Len() as int64;
+                if (total>=4096) { return false; }
+            }
+        }
+        if (!exists) { self.Sections.Set(section,NewSection()); }
+        self.Sections.Get(section).Set(key,value);return true;
+    }
+}
+pub class Serialized { Ok:bool; Text:string; Error:string; }
+
+fn NewSection()->Map<string,string>{return Map.New();}
+fn NoControls(text:string)->bool {
+    for i in 0..text.Len(){
+        const c=text.Substr(i,1);
+        if((c<" "&&c!="\t")||c=="\u{7f}"){return false;}
+    }
+    return true;
+}
+fn ValidSection(name:string)->bool {
+    return name.Len()<=256 && name==name.Trim() && NoControls(name) && !name.Contains("[") && !name.Contains("]");
+}
+fn ValidKey(key:string)->bool {
+    return key!="" && key.Len()<=256 && key==key.Trim() && NoControls(key) && !key.Contains("=") &&
+        !key.Contains("[") && !key.Contains("]") && !key.StartsWith("#") && !key.StartsWith(";");
+}
+fn ValidValue(value:string)->bool{return value.Len()<=8192 && NoControls(value);}
+fn QuoteValue(value:string)->string {
+    if(value!=value.Trim()||value.StartsWith("\"")||value.StartsWith("'")||value.EndsWith("\"")||value.EndsWith("'")){
+        return "\""+value+"\"";
+    }
+    return value;
+}
+fn Failure(line:int32,code:string)->Ini{return new Ini{Ok:false,Error:"line "+ToString(line)+": "+code,Sections:Map.New()};}
+
+pub fn Parse(text:string)->Ini {
+    if(text.Len()>1048576||text.AsBytes().Len()>1048576){return Failure(0,"input_too_large");}
+    const normalized=text.Replace("\r\n","\n");
+    if(normalized.Contains("\r")||normalized.Contains("\u{0}")){return Failure(0,"invalid_line_or_control");}
+    const sections:Map<string,Map<string,string>> = Map.New();
+    sections.Set("",NewSection());
+    var current="";
+    var count:int32=0;
+    const lines=normalized.Split("\n");
+    if(lines.Len()>8192){return Failure(0,"too_many_lines");}
+    for i in 0..lines.Len(){
+        if(lines[i].Len()>8192){return Failure(i+1,"line_too_long");}
+        const line=lines[i].Trim();
+        if(line==""||line.StartsWith(";")||line.StartsWith("#")){continue;}
+        if(!NoControls(line)){return Failure(i+1,"control_character");}
+        if(line.StartsWith("[")){
+            if(!line.EndsWith("]")){return Failure(i+1,"invalid_section");}
+            const name=line.Substr(1,line.Len()-2).Trim();
+            if(name==""||!ValidSection(name)||sections.Has(name)){return Failure(i+1,"invalid_or_duplicate_section");}
+            if(sections.Len()>=256){return Failure(i+1,"too_many_sections");}
+            sections.Set(name,NewSection());current=name;continue;
+        }
+        const eq=line.IndexOf("=") as int32;
+        if(eq<=0){return Failure(i+1,"missing_equals");}
+        const key=line.Substr(0,eq).Trim();
+        if(!ValidKey(key)){return Failure(i+1,"invalid_key");}
+        var value=line.Substr(eq+1,line.Len()-eq-1).Trim();
+        if(value.StartsWith("\"")||value.StartsWith("'")){
+            const quote=value.Substr(0,1);
+            if(value.Len()<2||!value.EndsWith(quote)){return Failure(i+1,"unterminated_quote");}
+            value=value.Substr(1,value.Len()-2);
+        }
+        if(!ValidValue(value)){return Failure(i+1,"invalid_value");}
+        const sec=sections.Get(current);
+        if(sec.Has(key)){return Failure(i+1,"duplicate_key");}
+        if(count>=4096){return Failure(i+1,"too_many_keys");}
+        sec.Set(key,value);count+=1;
+    }
+    return new Ini{Ok:true,Error:"",Sections:sections};
+}
+
+class CheckedInt { Ok: bool; Value: int64; }
+
+fn InvalidInt() -> CheckedInt { return new CheckedInt{ Ok:false, Value:0 }; }
+fn ParseInteger(text: string) -> CheckedInt {
+    if (text == "" || text.Len() > 20) { return InvalidInt(); }
+    var i:int32 = 0;
+    var negative = false;
+    if (text.StartsWith("-") || text.StartsWith("+")) { negative = text.StartsWith("-"); i = 1; }
+    if (i == text.Len()) { return InvalidInt(); }
+    var maximum:uint64 = 9223372036854775807;
+    if (negative) { maximum += 1; }
+    var out:uint64 = 0;
+    while (i < text.Len()) {
+        const c = text.Substr(i,1);
+        if (c < "0" || c > "9") { return InvalidInt(); }
+        const digit = c.ToI64() as uint64;
+        if (out > (maximum - digit) / 10) { return InvalidInt(); }
+        out = out * 10 + digit; i += 1;
+    }
+    if (negative) {
+        if (out == maximum) { return new CheckedInt{Ok:true,Value:-9223372036854775807 - 1}; }
+        return new CheckedInt{Ok:true,Value:-(out as int64)};
+    }
+    return new CheckedInt{Ok:true,Value:out as int64};
+}
+
+
+pub fn Get(ini:Ini,section:string,key:string,fallback:string)->string {
+    if(!ini.Ok||!ini.Sections.Has(section)){return fallback;}
+    const sec=ini.Sections.Get(section);if(!sec.Has(key)){return fallback;}return sec.Get(key);
+}
+pub fn HasKey(ini:Ini,section:string,key:string)->bool {
+    return ini.Ok&&ini.Sections.Has(section)&&ini.Sections.Get(section).Has(key);
+}
+pub fn GetInt(ini:Ini,section:string,key:string,fallback:int64)->int64 {
+    const value=ParseInteger(Get(ini,section,key,""));if(!value.Ok){return fallback;}return value.Value;
+}
+pub fn GetBool(ini:Ini,section:string,key:string,fallback:bool)->bool {
+    const text=Get(ini,section,key,"").ToLower();
+    if(text=="true"||text=="1"||text=="yes"||text=="on"){return true;}
+    if(text=="false"||text=="0"||text=="no"||text=="off"){return false;}
+    return fallback;
+}
+pub fn Sections(ini:Ini)->[string]{return ini.Sections.Keys();}
+
+fn WriteFailure(code:string)->Serialized{return new Serialized{Ok:false,Text:"",Error:code};}
+
+pub fn StringifyChecked(ini:Ini,maximumBytes:int32)->Serialized {
+    if(!ini.Ok){return WriteFailure("invalid_document");}
+    if(maximumBytes<0||maximumBytes>1048576){return WriteFailure("invalid_limit");}
+    const names=ini.Sections.Keys();
+    if(names.Len()>256){return WriteFailure("too_many_sections");}
+    const parts:List<string> = List.New();
+    var remaining=maximumBytes;
+    var count:int32=0;
+    var i:int32=-1;
+    // Root keys always precede any named section. Named sections follow map key order.
+    while(i<names.Len()){
+        var name="";
+        if(i>=0){name=names[i];}
+        i+=1;
+        if(name==""&&i>0){continue;}
+        if(!ini.Sections.Has(name)){continue;}
+        if(!ValidSection(name)){return WriteFailure("invalid_section");}
+        const sec=ini.Sections.Get(name);
+        const keys=sec.Keys();
+        if(name!=""){
+            var line="["+name+"]\n";
+            if(parts.Len()>0){line="\n"+line;}
+            const bytes=line.AsBytes().Len();
+            if(bytes>remaining){return WriteFailure("output_too_large");}
+            remaining-=bytes;parts.Push(line);
+        }
+        for j in 0..keys.Len(){
+            const key=keys[j];const value=sec.Get(key);
+            if(!ValidKey(key)||!ValidValue(value)){return WriteFailure("invalid_key_or_value");}
+            if(count>=4096){return WriteFailure("too_many_keys");}count+=1;
+            const line=key+"="+QuoteValue(value)+"\n";
+            if(line.Len()-1>8192){return WriteFailure("line_too_long");}
+            const bytes=line.AsBytes().Len();
+            if(bytes>remaining){return WriteFailure("output_too_large");}
+            remaining-=bytes;parts.Push(line);
+        }
+    }
+    return new Serialized{Ok:true,Text:parts.Join(""),Error:""};
+}
+pub fn Stringify(ini:Ini)->string{return StringifyChecked(ini,1048576).Text;}

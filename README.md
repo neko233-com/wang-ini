@@ -2,23 +2,6 @@
 
 English | [简体中文](README-CN.md)
 
-Pure Wang INI parser/serializer with sections, key=value pairs, `;`/`#` comments, quoted values and typed getters.
+Bounded strict INI dialect: `Parse(text)->Ini` returns Ok/Error/Sections, failure no partial sections. Case-sensitive section/key names, full-line `; / #` comments, key=value, optional literal outer matching quote, no escape expansion. Empty explicit sections, duplicate sections/keys, invalid names, unclosed outer quotes, bare CR, NUL/control and line injection refuse. Limits: input/output 1MiB UTF-8, 8192 lines and scalars/line, 256 section/key characters, 256 sections including global, 4096 total keys. `Get/HasKey/Sections` and typed `GetInt` use checked int64 decimal (up to 20 chars incl sign, leading zeros allowed, fallback on absent/invalid/overflow); `GetBool` explicit true/1/yes/on and false/0/no/off case-insensitive, otherwise fallback. Mutation on owned document: `doc.Set(section,key,value)->bool` (replaces unsafe free Set), validation and capacity preflight before mutation. `StringifyChecked(doc,maximumBytes)->Serialized` typed Ok/Text/Error, exact quote/space preservation, global keys before named sections; `Stringify` convenience returns empty on failure or valid empty. No interpretation of secrets/environment variables or arbitrary config execution.
 
-## API
-
-- `Parse(text) -> Ini` (`Ok`, `Error`, `Sections`)
-- `Get`, `GetInt`, `GetBool`, `HasKey`, `Set`, `Sections`, `Stringify`
-
-## Dependency example
-
-```toml
-[dependencies]
-ini = { git = "https://github.com/neko233-com/wang-ini", tag = "v0.1.0" }
-```
-
-## Test
-
-```bash
-wang test tests/Ini.test.wang
-wang test --native tests/Ini.test.wang
-```
+Use exact consumer dependency alias `Ini` and `import Ini;`, preserve distribution name, origin and reviewed commit. Version 0.2.0 main (old tags unchanged). Actual CWANG=0 strict compiler 19f2689062bb47d7bda30414ebe1b4c352696c47faf16c166d863b6e27d1cc55: root/test ownership strict and 4/4 primary VM; no new native/platform claim.
